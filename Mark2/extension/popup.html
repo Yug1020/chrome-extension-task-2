@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Profile Scraper</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <div class="container">
+    <h1>Profile Scraper</h1>
+    
+    <div id="status" class="status"></div>
+    
+    <div class="info-section">
+      <p><strong>Current Page:</strong></p>
+      <p id="current-url" class="url-display">Loading...</p>
+    </div>
+    
+    <div class="info-section">
+      <p id="page-type" class="page-type">Checking page type...</p>
+    </div>
+    
+    <div class="button-section">
+      <button id="send-btn" class="btn-primary" disabled>
+        Send Page to Backend
+      </button>
+    </div>
+    
+    <div id="result-section" class="result-section hidden">
+      <h3>Response:</h3>
+      <pre id="result-data"></pre>
+    </div>
+  </div>
+  
+  <script src="popup.js"></script>
+</body>
+</html>
+
