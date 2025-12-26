@@ -17,11 +17,17 @@ async function dispatchScraper(url, html) {
     throw new Error('URL and HTML are required');
   }
 
-  // Detect platform based on URL pattern
-  const platform = detectPlatform(url);
+  // Detect platform based on URL pattern (use robust parsing)
+  let platform = detectPlatform(url);
 
   if (!platform) {
-    throw new Error(`Unsupported URL: ${url}. Only LinkedIn and Instagram profiles are supported.`);
+    // If detection fails, return an explicit unsupported result so caller
+    // (frontend) can handle the UI and still see the provided URL.
+    return {
+      platform: 'unsupported',
+      data: null,
+      error: `Unsupported URL: ${url}. Only LinkedIn and Instagram profiles are supported.`
+    };
   }
 
   let data;
@@ -53,19 +59,33 @@ async function dispatchScraper(url, html) {
  * @returns {string|null} Platform name or null if unsupported
  */
 function detectPlatform(url) {
-  const urlLower = url.toLowerCase();
+  if (!url || typeof url !== 'string') return null;
+  try {
+    const parsed = new URL(url);
+    const host = parsed.hostname.toLowerCase();
+    const pathname = parsed.pathname || '/';
 
-  // LinkedIn profile pattern: linkedin.com/in/username
-  if (urlLower.includes('linkedin.com/in/')) {
-    return 'linkedin';
-  }
+    // LinkedIn: accept /in/ or /pub/ paths
+    if (host.includes('linkedin.com')) {
+      if (/^\/(in|pub)\/[A-Za-z0-9\-_%\.]+/i.test(pathname)) return 'linkedin';
+    }
 
-  // Instagram profile pattern: instagram.com/username
-  if (urlLower.includes('instagram.com/')) {
-    // Exclude Instagram's main pages
-    const instagramPattern = /instagram\.com\/[^\/]+$/;
-    if (instagramPattern.test(urlLower) && !urlLower.includes('/p/') && !urlLower.includes('/reel/')) {
-      return 'instagram';
+    // Instagram: accept a top-level username path (exclude common non-profile paths)
+    if (host.includes('instagram.com')) {
+      const segments = pathname.split('/').filter(Boolean);
+      if (segments.length >= 1) {
+        const first = segments[0].toLowerCase();
+        const blacklist = new Set(['p', 'reel', 'explore', 'stories', 'tags', 'developer', 'accounts', 'about']);
+        if (!blacklist.has(first)) return 'instagram';
+      }
+    }
+  } catch (e) {
+    // Fallback: try simple substring checks
+    const u = String(url).toLowerCase();
+    if (u.includes('linkedin.com/in/') || u.includes('linkedin.com/pub/')) return 'linkedin';
+    if (u.includes('instagram.com/')) {
+      // avoid common non-profile paths
+      if (!u.includes('/p/') && !u.includes('/reel/') && !u.includes('/explore/')) return 'instagram';
     }
   }
 
