@@ -17,70 +17,83 @@ async function scrape(html) {
   try {
     // Username - from meta tags or page structure
     data.username = extractText($, [
-      'meta[property="og:username"]',
-      'meta[name="username"]',
-      'meta[property="al:ios:url"]'
-    ], true) || extractUsernameFromUrl($) || null;
-
-    // Display name
-    data.displayName = extractText($, [
       'meta[property="og:title"]',
       'h1',
       'h2',
       '.x1heor9g'
     ]) || null;
 
-    // Bio
-    data.bio = extractText($, [
-      'meta[property="og:description"]',
-      'meta[name="description"]',
-      '.-vDIg span',
-      '.x7a106z'
+    // Display name
+    data.displayName = extractText($, [
+      // 'meta[property="og:title"]',
+      // 'h1',
+      // 'h2',
+      // '.x1heor9g'
+      'header span',
+      'header div span',
+      'div[dir="auto"] span',
+      'span[dir="auto"]',
+      'window.location.pathname.split('/')[1]',
     ]) || null;
 
-    // Extract counts from meta tags (Instagram embeds data in JSON-LD or meta tags)
-    // Try to find follower, following, and post counts
+    // Bio
+    data.bio = extractText($, [
+      'header section:nth-of-type(2) div[style*="width: 100%"]',
+      'header section:nth-of-type(2) div[style*="width"]',
+      'header section div[style*="width"]',
+      'section[class*="x172qv10"] div[style*="width"]',
+      'header div[dir="auto"]',
+
+
+    ]) || null;
+
+    // Extract structured data sources
     const jsonLd = extractJSONLD($);
-    
-    if (jsonLd) {
-      // Try to extract from JSON-LD structured data
-      data.followers = extractFollowersFromJSON(jsonLd);
-      data.following = extractFollowingFromJSON(jsonLd);
-      data.posts = extractPostsFromJSON(jsonLd);
-    }
+    const sharedData = extractSharedData($);
+    const nextData = extractNextData($);
 
-    // Fallback: Try to extract from text patterns in HTML
-    if (!data.followers) {
-      const followerText = extractText($, [
-        'meta[property="og:description"]',
-        'meta[name="description"]'
-      ]);
-      data.followers = extractCountFromText(followerText, 'followers');
-    }
+    // Try structured sources in order: sharedData, nextData, jsonLd
+    const tryStructuredCounts = (obj) => {
+      if (!obj || typeof obj !== 'object') return {};
+      const result = {};
+      const node = findObjectWithKeys(obj, ['edge_followed_by', 'edge_owner_to_timeline_media']) || findObjectWithKeys(obj, ['graphql', 'user']) || obj;
+      if (node) {
+        if (node.edge_followed_by && node.edge_followed_by.count != null) result.followers = node.edge_followed_by.count;
+        if (node.edge_follow && node.edge_follow.count != null) result.following = node.edge_follow.count;
+        if (node.edge_owner_to_timeline_media && node.edge_owner_to_timeline_media.count != null) result.posts = node.edge_owner_to_timeline_media.count;
+        // older/alternate shapes
+        if (node.followed_by && node.followed_by.count != null) result.followers = result.followers || node.followed_by.count;
+        if (node.followers != null && typeof node.followers === 'number') result.followers = result.followers || node.followers;
+        if (node.follower_count != null) result.followers = result.followers || node.follower_count;
+        if (node.edge_media_count != null) result.posts = result.posts || node.edge_media_count;
+      }
+      return result;
+    };
 
-    if (!data.following) {
-      const followingText = extractText($, [
-        'meta[property="og:description"]',
-        'meta[name="description"]'
-      ]);
-      data.following = extractCountFromText(followingText, 'following');
-    }
+    const fromShared = tryStructuredCounts(sharedData);
+    const fromNext = tryStructuredCounts(nextData);
+    const fromJsonLd = {
+      followers: extractFollowersFromJSON(jsonLd),
+      following: extractFollowingFromJSON(jsonLd),
+      posts: extractPostsFromJSON(jsonLd)
+    };
 
-    if (!data.posts) {
-      const postText = extractText($, [
-        'meta[property="og:description"]',
-        'meta[name="description"]'
-      ]);
-      data.posts = extractCountFromText(postText, 'posts');
-    }
+    data.followers = fromShared.followers || fromNext.followers || fromJsonLd.followers || null;
+    data.following = extractText($, [
+      'a[href$="/following/"] span',
+      'a[href*="/following/"] span[dir="auto"]',
+      'a[role="link"][href$="/following/"] span',
+      'a[href*="/following/"] span:last-child',
+      "window.location.pathname.replace(/\\//g, '') + \"/following\""
 
-    // Profile URL
-    data.profileUrl = $('meta[property="og:url"]').attr('content') || 
-                      $('link[rel="canonical"]').attr('href') || 
-                      null;
+    ]) || null;
+    data.posts = fromShared.posts || fromNext.posts || fromJsonLd.posts || null;
 
-    // Profile picture URL
-    data.profilePicture = $('meta[property="og:image"]').attr('content') || null;
+    // Fallback: parse counts from meta description
+    const metaDesc = extractText($, ['meta[property="og:description"]', 'meta[name="description"]'], true) || null;
+    if (!data.followers) data.followers = extractCountFromText(metaDesc, 'followers');
+    if (!data.following) data.following = extractCountFromText(metaDesc, 'following');
+    if (!data.posts) data.posts = extractCountFromText(metaDesc, 'posts');
 
   } catch (error) {
     console.error('Error scraping Instagram profile:', error);
@@ -157,6 +170,61 @@ function extractJSONLD($) {
     }
   }
   
+  return null;
+}
+
+/**
+ * Attempt to extract window._sharedData JSON embedded in scripts
+ */
+function extractSharedData($) {
+  const scripts = $('script');
+  for (let i = 0; i < scripts.length; i++) {
+    const html = $(scripts[i]).html();
+    if (!html) continue;
+    const m = html.match(/window\._sharedData\s*=\s*(\{.+\})\s*;/s);
+    if (m && m[1]) {
+      try {
+        return JSON.parse(m[1]);
+      } catch (e) {
+        continue;
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Extract JSON from Next.js __NEXT_DATA__ script if present
+ */
+function extractNextData($) {
+  const el = $('#__NEXT_DATA__');
+  if (el && el.length) {
+    try {
+      return JSON.parse(el.html());
+    } catch (e) {
+      return null;
+    }
+  }
+  return null;
+}
+
+/**
+ * Recursively find an object which contains all provided keys
+ */
+function findObjectWithKeys(obj, keys) {
+  if (!obj || typeof obj !== 'object') return null;
+  const hasAll = keys.every(k => Object.prototype.hasOwnProperty.call(obj, k));
+  if (hasAll) return obj;
+  for (const k in obj) {
+    if (!Object.prototype.hasOwnProperty.call(obj, k)) continue;
+    try {
+      const child = obj[k];
+      const found = findObjectWithKeys(child, keys);
+      if (found) return found;
+    } catch (e) {
+      // ignore
+    }
+  }
   return null;
 }
 
